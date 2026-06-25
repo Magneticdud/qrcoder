@@ -10,6 +10,11 @@ and saved into a subfolder named after that row's copy count, e.g.:
     output/copie_1/qr_0001.pdf
     output/copie_3/qr_0042.pdf
 
+With --merge, instead of individual files, one multi-page PDF is produced per
+copy count, with a single QR per page, named after that count, e.g.:
+    output/copie_1.pdf   (one page per 1-copy row)
+    output/copie_3.pdf   (one page per 3-copy row)
+
 This file is part of qrcoder. See README.md for the AI-use disclaimer.
 Licensed under the GNU General Public License v3.0 (see LICENSE).
 """
@@ -17,10 +22,13 @@ Licensed under the GNU General Public License v3.0 (see LICENSE).
 import argparse
 import csv
 import glob
+import io
 import os
 import sys
+from collections import defaultdict
 
 import segno
+from pypdf import PdfReader, PdfWriter
 
 # Width of the quiet zone around the QR, measured in modules. 4 is the spec
 # minimum for reliable scanning, and it counts toward the final physical size.
@@ -120,18 +128,51 @@ def read_rows(csv_path: str):
             yield (line_number - 1, copies, url)
 
 
+def render_qr_pdf(url: str, size_mm: float) -> bytes:
+    """Render a single QR as PDF bytes at the exact physical size."""
+    qr = segno.make(url, error=ERROR_LEVEL)
+    scale = scale_for_size(qr, size_mm)
+    buffer = io.BytesIO()
+    qr.save(buffer, kind="pdf", scale=scale, border=QUIET_ZONE_MODULES)
+    return buffer.getvalue()
+
+
 def generate(csv_path: str, size_mm: float, output_dir: str) -> int:
     """Generate one PDF per row. Returns the number of PDFs written."""
     written = 0
     for row_number, copies, url in read_rows(csv_path):
-        qr = segno.make(url, error=ERROR_LEVEL)
-        scale = scale_for_size(qr, size_mm)
-
         subdir = os.path.join(output_dir, f"copie_{copies}")
         os.makedirs(subdir, exist_ok=True)
         out_path = os.path.join(subdir, f"qr_{row_number:04d}.pdf")
 
-        qr.save(out_path, kind="pdf", scale=scale, border=QUIET_ZONE_MODULES)
+        with open(out_path, "wb") as handle:
+            handle.write(render_qr_pdf(url, size_mm))
+        written += 1
+    return written
+
+
+def generate_merged(csv_path: str, size_mm: float, output_dir: str) -> int:
+    """Generate one multi-page PDF per copy count, one QR per page.
+
+    Returns the number of merged PDFs written.
+    """
+    # Group rows by copy count so each count becomes its own PDF.
+    groups: "dict[int, list[tuple[int, str]]]" = defaultdict(list)
+    for row_number, copies, url in read_rows(csv_path):
+        groups[copies].append((row_number, url))
+
+    os.makedirs(output_dir, exist_ok=True)
+    written = 0
+    for copies in sorted(groups):
+        writer = PdfWriter()
+        for _row_number, url in groups[copies]:
+            reader = PdfReader(io.BytesIO(render_qr_pdf(url, size_mm)))
+            writer.append(reader)
+
+        out_path = os.path.join(output_dir, f"copie_{copies}.pdf")
+        with open(out_path, "wb") as handle:
+            writer.write(handle)
+        print(f"  copie_{copies}.pdf: {len(groups[copies])} page(s)")
         written += 1
     return written
 
@@ -160,6 +201,13 @@ def parse_args(argv=None) -> argparse.Namespace:
         default=DEFAULT_OUTPUT_DIR,
         help=f"Output directory (default '{DEFAULT_OUTPUT_DIR}').",
     )
+    parser.add_argument(
+        "-m",
+        "--merge",
+        action="store_true",
+        help="Instead of individual files, produce one multi-page PDF per copy "
+        "count (one QR per page), named e.g. 'copie_1.pdf'.",
+    )
     return parser.parse_args(argv)
 
 
@@ -175,8 +223,18 @@ def main(argv=None) -> None:
         sys.exit("Size must be greater than 0.")
 
     print(f"Reading {csv_path}, generating QR codes at {size_mm:g} mm...")
-    count = generate(csv_path, size_mm, args.output)
-    print(f"Done. Wrote {count} PDF(s) under '{args.output}/', grouped by copy count.")
+    if args.merge:
+        count = generate_merged(csv_path, size_mm, args.output)
+        print(
+            f"Done. Wrote {count} merged PDF(s) under '{args.output}/', "
+            "one per copy count."
+        )
+    else:
+        count = generate(csv_path, size_mm, args.output)
+        print(
+            f"Done. Wrote {count} PDF(s) under '{args.output}/', "
+            "grouped by copy count."
+        )
 
 
 if __name__ == "__main__":

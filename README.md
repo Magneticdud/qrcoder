@@ -12,12 +12,14 @@ folders to the printer.
 - **Vector PDFs** — sharp at any print scale (uses [segno](https://segno.readthedocs.io/)).
 - **Exact physical size** — you give millimeters, you get that size (quiet zone included).
 - **Organized output** — PDFs are grouped into subfolders by copy count.
+- **Merged mode** — with `--merge`, get one multi-page PDF per copy count instead of many files.
 - **Interactive or scripted** — pass arguments, or let it prompt you.
 
 ## Requirements
 
 - Python 3.8+
-- [`segno`](https://pypi.org/project/segno/) (the only dependency)
+- [`segno`](https://pypi.org/project/segno/) — QR rendering
+- [`pypdf`](https://pypi.org/project/pypdf/) — merging pages in `--merge` mode
 
 ## Installation
 
@@ -48,6 +50,7 @@ python generate.py qrcode.csv --size 30
 | `csv` (position) | Path to the CSV file. If omitted, you're asked to pick one.        |
 | `-s`, `--size`   | Final QR size in mm (quiet zone included). Prompted if omitted.    |
 | `-o`, `--output` | Output directory (default `output`).                               |
+| `-m`, `--merge`  | One multi-page PDF per copy count (one QR per page) instead of individual files. |
 
 ## CSV format
 
@@ -85,6 +88,25 @@ output/
 
 `copie_3/` means "print every file in here 3 times." One PDF per unique URL — the
 copy count tells you how many to run, it does not duplicate the file.
+
+### Merged mode (`--merge`)
+
+```bash
+python generate.py qrcode.csv --size 30 --merge
+```
+
+Instead of individual files, you get **one multi-page PDF per copy count**, with
+one QR per page:
+
+```
+output/
+├── copie_1.pdf   (one page per 1-copy URL)
+├── copie_2.pdf   (one page per 2-copy URL)
+└── copie_3.pdf   (one page per 3-copy URL)
+```
+
+Send each file to the printer with that many copies — e.g. print `copie_3.pdf`
+3 times. As with the default mode, pages are not duplicated inside the file.
 
 ## AI use disclaimer
 

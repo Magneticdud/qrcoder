@@ -29,6 +29,7 @@ from collections import defaultdict
 
 import segno
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import ArrayObject, DictionaryObject, NameObject
 
 # Width of the quiet zone around the QR, measured in modules. 4 is the spec
 # minimum for reliable scanning, and it counts toward the final physical size.
@@ -128,13 +129,37 @@ def read_rows(csv_path: str):
             yield (line_number - 1, copies, url)
 
 
+def _add_page_resources(pdf_bytes: bytes) -> bytes:
+    """Ensure every page carries a /Resources dictionary.
+
+    segno (and pypdf, which faithfully preserves the omission) leaves the
+    /Resources entry off the page object. Lenient viewers substitute an empty
+    one, but the strict Adobe-CPSI PDF interpreter used by RIPs such as Mimaki
+    RasterLink reads the page's resources while executing its PDFpage routine
+    and aborts with "Error: ioerror; OffendingCommand: PDFpage" when it finds
+    none. /Resources is a required page entry per the PDF spec, so we add a
+    minimal one to keep these RIPs happy.
+    """
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    writer = PdfWriter()
+    writer.append(reader)
+    for page in writer.pages:
+        if "/Resources" not in page:
+            page[NameObject("/Resources")] = DictionaryObject(
+                {NameObject("/ProcSet"): ArrayObject([NameObject("/PDF")])}
+            )
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
 def render_qr_pdf(url: str, size_mm: float) -> bytes:
     """Render a single QR as PDF bytes at the exact physical size."""
     qr = segno.make(url, error=ERROR_LEVEL)
     scale = scale_for_size(qr, size_mm)
     buffer = io.BytesIO()
     qr.save(buffer, kind="pdf", scale=scale, border=QUIET_ZONE_MODULES)
-    return buffer.getvalue()
+    return _add_page_resources(buffer.getvalue())
 
 
 def generate(csv_path: str, size_mm: float, output_dir: str) -> int:
